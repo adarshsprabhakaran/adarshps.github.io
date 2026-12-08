@@ -23,12 +23,19 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Locate project & Build Debug APK
+        run: |
+          PROJ_DIR=$(dirname "$(find . -maxdepth 3 -name 'settings.gradle' | head -n 1)")
+          echo "Found Android project at: $PROJ_DIR"
+          cd "$PROJ_DIR"
+          echo "android.useAndroidX=true" > gradle.properties
+          echo "org.gradle.jvmargs=-Xmx2048m" >> gradle.properties
+          gradle assembleDebug
+          echo "APK_PATH=$PROJ_DIR/app/build/outputs/apk/debug/app-debug.apk" >> $GITHUB_ENV
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AtmosForge-Car-Test-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.APK_PATH }}
           
