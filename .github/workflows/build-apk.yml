@@ -23,13 +23,25 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Locate project & Build Debug APK
+      - name: Unpack (if zipped) & Build Debug APK
         run: |
-          PROJ_DIR=$(dirname "$(find . -maxdepth 3 -name 'settings.gradle' | head -n 1)")
-          echo "Found Android project at: $PROJ_DIR"
+          ZIP_FILE=$(find . -name '*android*car*.zip' | head -n 1)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Unzipping $ZIP_FILE..."
+            unzip -o "$ZIP_FILE" -d ./android_build
+          fi
+
+          SETTINGS_FILE=$(find . -name 'settings.gradle' | head -n 1)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle not found! Files currently in repo:"
+            find . -maxdepth 3 -not -path '*/.*'
+            exit 1
+          fi
+
+          PROJ_DIR=$(dirname "$SETTINGS_FILE")
+          echo "Building Android project in: $PROJ_DIR"
           cd "$PROJ_DIR"
-          echo "android.useAndroidX=true" > gradle.properties
-          echo "org.gradle.jvmargs=-Xmx2048m" >> gradle.properties
+          printf "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2048m\n" > gradle.properties
           gradle assembleDebug
           echo "APK_PATH=$PROJ_DIR/app/build/outputs/apk/debug/app-debug.apk" >> $GITHUB_ENV
 
