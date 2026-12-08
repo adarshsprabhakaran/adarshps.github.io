@@ -1,5 +1,12 @@
 name: Build AtmosForge Car APK
-
+          PROJ_DIR=$(dirname "$SETTINGS_FILE")
+          echo "Building Android project in: $PROJ_DIR"
+          cd "$PROJ_DIR"
+          printf "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2048m\n" > gradle.properties
+          sed -i 's/dependencies {/dependencies {\n    implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22")/' app/build.gradle
+          gradle assembleDebug
+          echo "APK_PATH=$PROJ_DIR/app/build/outputs/apk/debug/app-debug.apk" >> $GITHUB_ENV
+          
 on:
   push:
     branches: [ main ]
