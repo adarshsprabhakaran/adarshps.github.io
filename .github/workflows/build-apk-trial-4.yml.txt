@@ -1,0 +1,89 @@
+name: Build Magic Drop APK (Trial 4)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - '**/MagicDrop_Trial4.zip'
+      - '.github/workflows/build-apk-trial-4.yml'
+  workflow_dispatch:
+    inputs:
+      trial_name:
+        description: 'Trial name for the APK and artifact'
+        required: false
+        default: 'Trial4'
+      zip_path:
+        description: 'Exact trial zip filename'
+        required: false
+        default: 'MagicDrop_Trial4.zip'
+
+jobs:
+  build-trial-4-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate and unzip Magic Drop Trial 4 project
+        id: locate
+        run: |
+          TARGET_ZIP="${{ inputs.zip_path || 'MagicDrop_Trial4.zip' }}"
+          ZIP_FILE=$(find . -maxdepth 3 -iname "$TARGET_ZIP" -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Error: $TARGET_ZIP not found in repository."
+            ls -la
+            exit 1
+          fi
+
+          echo "Extracting trial archive: $ZIP_FILE"
+          rm -rf _extracted_magicdrop_4
+          unzip -qo "$ZIP_FILE" -d _extracted_magicdrop_4
+          FOUND=$(find _extracted_magicdrop_4 -maxdepth 4 -name "settings.gradle.kts" -print -quit)
+
+          if [ -z "$FOUND" ]; then
+            echo "Error: settings.gradle.kts not found inside $ZIP_FILE."
+            exit 1
+          fi
+
+          DIR=$(dirname "$FOUND")
+          echo "Using project directory: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Download MediaPipe Gesture Recognizer model
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task" \
+            -o app/src/main/assets/gesture_recognizer.task
+
+      - name: Run unit tests & build Debug APK
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: gradle testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Rename APK to MagicDrop_Trial4.apk
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          TRIAL="${{ inputs.trial_name || 'Trial4' }}"
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/MagicDrop_${TRIAL}.apk"
+          ls -lh "dist/MagicDrop_${TRIAL}.apk"
+
+      - name: Upload MagicDrop_Trial4.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagicDrop_${{ inputs.trial_name || 'Trial4' }}
+          path: ${{ steps.locate.outputs.dir }}/dist/MagicDrop_${{ inputs.trial_name || 'Trial4' }}.apk
+          if-no-files-found: error
