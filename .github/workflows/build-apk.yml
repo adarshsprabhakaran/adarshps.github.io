@@ -1,13 +1,15 @@
-name: Build AtmosForge Car APK
+name: Build AirGrab APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -16,41 +18,22 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
+          gradle-version: '8.9'
 
-      - name: Unpack (if zipped) & Build Debug APK
-        run: |
-          ZIP_FILE=$(find . -name '*android*car*.zip' | head -n 1)
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Unzipping $ZIP_FILE..."
-            unzip -o "$ZIP_FILE" -d ./android_build
-          fi
+      - name: Download MediaPipe Gesture Recognizer model
+        run: bash scripts/download_model.sh
 
-          SETTINGS_FILE=$(find . -name 'settings.gradle' | head -n 1)
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: settings.gradle not found! Files currently in repo:"
-            find . -maxdepth 3 -not -path '*/.*'
-            exit 1
-          fi
+      - name: Run unit tests & build Debug APK
+        run: gradle testDebugUnitTest assembleDebug --stacktrace
 
-          PROJ_DIR=$(dirname "$SETTINGS_FILE")
-          echo "Building Android project in: $PROJ_DIR"
-          cd "$PROJ_DIR"
-          printf "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2048m\n" > gradle.properties
-          if ! grep -q "kotlin-bom" app/build.gradle; then
-            sed -i 's/dependencies {/dependencies {\n    implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22")/' app/build.gradle
-          fi
-          gradle assembleDebug
-          echo "APK_PATH=$PROJ_DIR/app/build/outputs/apk/debug/app-debug.apk" >> $GITHUB_ENV
-
-      - name: Upload APK Artifact
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AtmosForge-Car-Test-APK
-          path: ${{ env.APK_PATH }}
-          
+          name: AirGrabTransfer-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
