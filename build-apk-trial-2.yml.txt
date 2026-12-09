@@ -1,0 +1,81 @@
+name: Build AirGrab APK (Trial 2)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - '**/AirGrabTransfer_Trial2.zip'
+      - '.github/workflows/build-apk-trial-2.yml'
+  workflow_dispatch:
+    inputs:
+      trial_name:
+        description: 'Trial label for the output APK artifact'
+        required: false
+        default: 'trial-2'
+      zip_path:
+        description: 'Exact trial zip filename'
+        required: false
+        default: 'AirGrabTransfer_Trial2.zip'
+
+jobs:
+  build-trial-2-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate and unzip Trial 2 Android project
+        id: locate
+        run: |
+          TARGET_ZIP="${{ inputs.zip_path || 'AirGrabTransfer_Trial2.zip' }}"
+          ZIP_FILE=$(find . -maxdepth 3 -iname "$TARGET_ZIP" -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Error: $TARGET_ZIP not found in repository."
+            ls -la
+            exit 1
+          fi
+
+          echo "Extracting trial archive: $ZIP_FILE"
+          rm -rf _extracted_trial_2
+          unzip -qo "$ZIP_FILE" -d _extracted_trial_2
+          FOUND=$(find _extracted_trial_2 -maxdepth 4 -name "settings.gradle.kts" -print -quit)
+
+          if [ -z "$FOUND" ]; then
+            echo "Error: settings.gradle.kts not found inside $ZIP_FILE."
+            exit 1
+          fi
+
+          DIR=$(dirname "$FOUND")
+          echo "Using project directory: $DIR"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Download MediaPipe Gesture Recognizer model
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task" \
+            -o app/src/main/assets/gesture_recognizer.task
+
+      - name: Run unit tests & build Debug APK
+        working-directory: ${{ steps.locate.outputs.dir }}
+        run: gradle testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Upload Trial 2 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirGrabTransfer-${{ inputs.trial_name || 'trial-2' }}-run-${{ github.run_number }}
+          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
