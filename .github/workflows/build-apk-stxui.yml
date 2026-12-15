@@ -1,21 +1,53 @@
-name: Build studio live v1.23 Beta APK
+name: Build Studio Live v1.23 Beta APK
 
 on:
-  push:
-    branches: [ "main", "master" ]
-  pull_request:
-    branches: [ "main", "master" ]
   workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'studio_live_v1.23_Beta_android_apk*.zip'
+      - '.github/workflows/build-apk-stxui.yml'
 
 jobs:
   build-studio-live-apk:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract Studio Live Project
+        id: extract
+        shell: bash
+        run: |
+          set -e
+          rm -rf studio_live_build
+          mkdir -p studio_live_build
+
+          if [ -f "studio_live_v1.23_Beta_android_apk (1).zip" ]; then
+            echo "Extracting studio_live_v1.23_Beta_android_apk (1).zip..."
+            unzip -q -o "studio_live_v1.23_Beta_android_apk (1).zip" -d studio_live_build
+          elif [ -f "studio_live_v1.23_Beta_android_apk.zip" ]; then
+            echo "Extracting studio_live_v1.23_Beta_android_apk.zip..."
+            unzip -q -o "studio_live_v1.23_Beta_android_apk.zip" -d studio_live_build
+          elif [ -f "settings.gradle.kts" ]; then
+            echo "project_dir=." >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            echo "::error::Could not find studio_live_v1.23_Beta_android_apk.zip or settings.gradle.kts in repo root."
+            exit 1
+          fi
+
+          SETTINGS_PATH=$(find studio_live_build -maxdepth 2 -name "settings.gradle.kts" | head -n 1)
+          if [ -z "$SETTINGS_PATH" ]; then
+            echo "::error::settings.gradle.kts not found inside extracted archive."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_PATH")
+          echo "Resolved project directory: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -23,8 +55,12 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses
+        shell: bash
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
@@ -32,17 +68,20 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        working-directory: ${{ steps.extract.outputs.project_dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: studio-live-v1.23-beta-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.extract.outputs.project_dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Build Signed Release APK (Optional)
+      - name: Build Signed Release APK (if keystore secret is set)
         id: release_build
+        working-directory: ${{ steps.extract.outputs.project_dir }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -50,22 +89,23 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
             gradle assembleRelease --no-daemon \
-              -Pandroid.injected.signing.store.file=$(pwd)/app/release.keystore \
+              -Pandroid.injected.signing.store.file="$PWD/release.keystore" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            rm -f release.keystore
             echo "built=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No KEYSTORE_BASE64 secret set; skipping signed release APK."
+            echo "No KEYSTORE_BASE64 secret configured; skipping signed release build."
             echo "built=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload Release APK Artifact
+      - name: Upload Signed Release APK Artifact
         if: steps.release_build.outputs.built == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: studio-live-v1.23-beta-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          retention-days: 90
+          path: ${{ steps.extract.outputs.project_dir }}/app/build/outputs/apk/release/*.apk
+          retention-days: 30
